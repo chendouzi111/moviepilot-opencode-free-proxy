@@ -27,7 +27,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机两个独立 OpenAI 兼容中转：OpenCode 免费模型（8787）与豆包网页版免费模型（8788，扫码登录、模型从豆包列表选择并标注费率）。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "1.1.10"
+    plugin_version = "1.1.11"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -328,6 +328,32 @@ class OpenCodeFreeProxy(_PluginBase):
                 dthread.join(timeout=3)
             except Exception:  # noqa: BLE001
                 pass
+        try:
+            threading.Thread(target=self._cleanup_if_uninstalled, daemon=True).start()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _cleanup_if_uninstalled(self) -> None:
+        """MP 卸载普通插件时不会删除插件数据；延迟确认已从已安装列表移除后清空登录态。"""
+        time.sleep(3.0)
+        try:
+            from app.application.configuration import get_configured_system_config
+            from app.schemas.types import SystemConfigKey
+
+            installed = get_configured_system_config().get(SystemConfigKey.UserInstalledPlugins) or []
+            if self.__class__.__name__ in installed:
+                return
+            try:
+                self.save_data("doubao_session", {})
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.save_data("doubao_models", [])
+            except Exception:  # noqa: BLE001
+                pass
+            logger.info("免费模型中转：检测到插件已卸载，已清空豆包登录态")
+        except Exception as error:  # noqa: BLE001
+            logger.error(f"免费模型中转：卸载清理检查失败：{error}")
 
     @staticmethod
     def _is_admin(payload: TokenPayload) -> bool:
@@ -770,17 +796,28 @@ class OpenCodeFreeProxy(_PluginBase):
                 js = (
                     "(function(){var t=" + json.dumps(text, ensure_ascii=False) + ";"
                     "var target=" + json.dumps(target, ensure_ascii=False) + ";"
-                    "var show=function(s){var el=document.getElementById(target);if(el){el.innerText=s;el.style.display='block';}};"
-                    "var done=function(){show('已复制：" + label + "');};"
-                    "var fallback=function(){try{var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);done();}catch(e){show('复制失败，请手动复制：'+t);}};"
-                    "if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(done).catch(fallback);}else{fallback();}})();return false;"
+                    "var label=" + json.dumps(label, ensure_ascii=False) + ";"
+                    "var show=function(s,color){var el=document.getElementById(target);if(el){el.innerText=s;el.style.display='block';el.style.color=color||'#2e7d32';}};"
+                    "var manual=function(){show('自动复制失败，已为你选中文本，请按 Ctrl+C 复制','#c62828');"
+                    "var id=target+'-manual';var ta=document.getElementById(id);"
+                    "if(!ta){ta=document.createElement('textarea');ta.id=id;ta.setAttribute('readonly','');"
+                    "ta.style.cssText='display:block;width:100%;height:90px;margin-top:6px;font-size:12px;padding:6px;border:1px solid #ccc;border-radius:4px;';"
+                    "var host=document.getElementById(target);if(host&&host.parentNode)host.parentNode.appendChild(ta);}"
+                    "ta.value=t;ta.style.display='block';ta.focus();ta.select();if(ta.setSelectionRange)ta.setSelectionRange(0,t.length);};"
+                    "var legacy=function(){var ta=document.createElement('textarea');ta.value=t;ta.setAttribute('readonly','');"
+                    "ta.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;';document.body.appendChild(ta);"
+                    "var ok=false;try{ta.focus();ta.select();if(ta.setSelectionRange)ta.setSelectionRange(0,t.length);ok=document.execCommand('copy');}catch(e){ok=false;}"
+                    "try{document.body.removeChild(ta);}catch(e){}return ok;};"
+                    "if(legacy()){show('已复制：'+label,'#2e7d32');return false;}"
+                    "if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){show('已复制：'+label,'#2e7d32');}).catch(manual);}else{manual();}"
+                    "})();return false;"
                 )
                 buttons.append(
                     f'<button type="button" onclick="{esc(js)}" style="padding:8px 12px;border-radius:6px;border:1px solid #1976d2;background:#e3f2fd;color:#1565c0;cursor:pointer;font-size:13px;margin:2px;">复制 {esc(label)}</button>'
                 )
             return (
                 '<div style="margin:8px 0 4px 0;">'
-                '<div style="font-size:13px;font-weight:600;margin-bottom:4px;color:#333;">一键复制接口配置</div>'
+                '<div style="font-size:13px;font-weight:600;margin-bottom:4px;color:#333;">一键复制接口配置（OpenAI 兼容 / Anthropic 兼容）</div>'
                 + "".join(buttons)
                 + f'<div id="{target}" style="display:none;margin-top:4px;color:#2e7d32;font-size:12px;"></div>'
                 + '</div>'
@@ -802,22 +839,36 @@ class OpenCodeFreeProxy(_PluginBase):
             if r:
                 code = r.get("http_status") or r.get("status")
                 if code == 200:
-                    res_text = f"OpenCode 最近测试：HTTP 200（正常）· {r.get('latency_ms', 0)} ms · {r.get('tested_at', '')}"
-                    res_type = "success"
+                    initial_text = f"上次测试：HTTP 200 正常 · {r.get('latency_ms', 0)} ms · {r.get('tested_at', '')}"
+                    initial_color = "#2e7d32"
                 elif code == 429:
-                    res_text = f"OpenCode 最近测试：HTTP 429（免费额度限流）· {r.get('latency_ms', 0)} ms · {r.get('tested_at', '')}"
-                    res_type = "warning"
+                    initial_text = f"上次测试：HTTP 429（免费额度限流）· {r.get('latency_ms', 0)} ms · {r.get('tested_at', '')}"
+                    initial_color = "#c62828"
                 else:
-                    res_text = f"OpenCode 最近测试：HTTP {code}（{r.get('message') or '失败'}）· {r.get('latency_ms', 0)} ms · {r.get('tested_at', '')}"
-                    res_type = "error"
+                    initial_text = f"上次测试：HTTP {code}（{r.get('message') or '失败'}）· {r.get('latency_ms', 0)} ms · {r.get('tested_at', '')}"
+                    initial_color = "#c62828"
             else:
-                res_text = "尚未测试 OpenCode。点击下面黄色测试按钮，结果会显示在这里。"
-                res_type = "info"
-            content.append({"component": "VAlert", "props": {"id": "opencode-test-result", "type": res_type, "variant": "tonal", "text": res_text}})
-            content.append({"component": "div", "props": {"class": "d-flex align-center flex-wrap ga-2 my-2"}, "content": [
-                {"component": "VBtn", "props": {"color": "warning", "variant": "flat", "prepend-icon": "mdi-play-circle-outline", "size": "large"}, "content": "▶ 测试 OpenCode 接口（显示 200 / 429）", "events": {"click": {"api": "plugin/OpenCodeFreeProxy/opencode/test", "method": "get"}}},
-                {"component": "span", "props": {"class": "text-body-2 text-medium-emphasis"}, "content": "点击后等待片刻，页面会自动刷新并显示 200 或 429 测试结果"},
-            ]})
+                initial_text = "尚未测试。点击上面的测试按钮，结果会立即显示在这里。"
+                initial_color = "#555"
+            test_js = (
+                "(function(){var el=document.getElementById('opencode-test-result');"
+                "if(el){el.innerText='正在测试 OpenCode 接口，请稍候...';el.style.color='#555';}"
+                "fetch('/api/v1/plugin/OpenCodeFreeProxy/opencode/test',{cache:'no-store'})"
+                ".then(function(r){return r.json();}).then(function(d){var code=d.http_status||d.status;var ok=code===200;"
+                "if(el){if(ok){el.innerText='✅ 测试成功：HTTP 200 正常 · '+((d.latency_ms)||0)+' ms';el.style.color='#2e7d32';}"
+                "else{el.innerText='⚠️ 测试结果：HTTP '+code+(code===429?'（免费额度限流）':'（'+((d.message)||'失败')+'）')+' · '+((d.latency_ms)||0)+' ms';el.style.color='#c62828';}}})"
+                ".catch(function(e){if(el){el.innerText='测试失败：'+e;el.style.color='#c62828';}});"
+                "})();return false;"
+            )
+            test_html = (
+                '<div style="margin:10px 0;padding:10px 12px;border:2px dashed #f9a825;border-radius:8px;background:#fffde7;">'
+                '<div style="font-size:14px;font-weight:700;color:#8d6e00;margin-bottom:6px;">🧪 OpenCode 接口测试（返回 200 正常 / 429 限流）</div>'
+                f'<button type="button" onclick="{esc(test_js)}" style="padding:10px 16px;border-radius:6px;border:1px solid #f57f17;background:#ffb300;color:#212121;cursor:pointer;font-size:14px;font-weight:700;">▶ 测试 OpenCode 接口（点击后下方显示结果）</button>'
+                f'<div id="opencode-test-result" style="margin-top:8px;font-size:13px;font-weight:600;color:{initial_color};">{esc(initial_text)}</div>'
+                '<div style="margin-top:4px;font-size:12px;color:#777;">点击按钮会直接测试并立即显示结果，不需要关闭或重开插件。</div>'
+                '</div>'
+            )
+            content.append({"component": "div", "html": test_html})
         else:
             content.append({"component": "VAlert", "props": {"type": "warning", "variant": "tonal", "text": f"接口一（OpenCode）未运行：{status['last_error'] or '未知错误'}"}})
 
@@ -839,10 +890,12 @@ class OpenCodeFreeProxy(_PluginBase):
                            else f"接口二（豆包）运行中但未登录：{doubao['base_url']} · 模型 {model_text}")
             content.append({"component": "VAlert", "props": {"id": "doubao-login-status", "type": status_type, "variant": "tonal", "text": status_text}})
             if doubao["logged_in"]:
-                content.append({"component": "div", "props": {"class": "d-flex align-center flex-wrap ga-2 my-2"}, "content": [
-                    {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"已读取豆包模型列表 {doubao.get('models_count', 0)} 个；当前模型费率以豆包页面标注为准，要更换模型请到插件设置里选择。"}},
-                    {"component": "VBtn", "props": {"id": "doubao-logout-btn", "color": "error", "variant": "tonal", "prepend-icon": "mdi-logout"}, "content": "退出豆包登录", "events": {"click": {"api": "plugin/OpenCodeFreeProxy/doubao/logout_ui", "method": "post"}}},
-                ]})
+                logout_js = "(function(){if(!confirm('确定退出豆包登录？退出后需要重新扫码。'))return false;fetch('/api/v1/plugin/OpenCodeFreeProxy/doubao/logout_ui',{method:'POST'}).then(function(){location.reload();}).catch(function(){location.reload();});})();return false;"
+                logout_html = (
+                    f'<div style="margin:8px 0;"><button type="button" onclick="{esc(logout_js)}" style="padding:8px 14px;border-radius:6px;border:1px solid #c62828;background:#ffebee;color:#c62828;cursor:pointer;font-size:14px;font-weight:600;">退出豆包登录（退出后需重新扫码）</button></div>'
+                )
+                content.append({"component": "div", "html": logout_html})
+                content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"已读取豆包模型列表 {doubao.get('models_count', 0)} 个；当前模型费率以豆包页面标注为准，要更换模型请到插件设置里选择。"}})
             content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"OpenAI 兼容：{doubao['base_url']}（/v1/chat/completions）｜Anthropic 兼容：http://127.0.0.1:{doubao['port']}（/v1/messages）｜API Key：public"}})
             db_openai = f"豆包 · OpenAI 兼容\nBase URL: {doubao['base_url']}\nAPI Key: public\nModel: {doubao['model_key']}\n费率: {doubao.get('model_rate')} / {free_text}"
             db_anthropic = f"豆包 · Anthropic 兼容\nBase URL: http://127.0.0.1:{doubao['port']}\nEndpoint: /v1/messages\nAPI Key: public\nModel: {doubao['model_key']}\n费率: {doubao.get('model_rate')} / {free_text}"
