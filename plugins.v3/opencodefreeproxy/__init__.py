@@ -27,7 +27,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机两个独立 OpenAI 兼容中转：OpenCode 免费模型（8787）与豆包网页版免费模型（8788，扫码登录、模型从豆包列表选择并标注费率）。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "1.1.13"
+    plugin_version = "1.2.0"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -44,7 +44,7 @@ class OpenCodeFreeProxy(_PluginBase):
     _lock = threading.RLock()
     _doubao_enabled = False
     _doubao_port = 8788
-    _doubao_model_key = "person-deepseek-v4-1-flash-261017"
+    _doubao_model_key = "3"
     _doubao_models_cache: List[Dict[str, Any]] = []
     _doubao_models_at = 0.0
     _opencode_test_result: Dict[str, Any] = {}
@@ -65,7 +65,7 @@ class OpenCodeFreeProxy(_PluginBase):
         self._last_error = ""
         self._doubao_enabled = False
         self._doubao_port = 8788
-        self._doubao_model_key = "person-deepseek-v4-1-flash-261017"
+        self._doubao_model_key = "3"
         self._doubao_models_cache = []
         self._doubao_models_at = 0.0
         self._doubao_running = False
@@ -94,7 +94,9 @@ class OpenCodeFreeProxy(_PluginBase):
             logger.error(f"OpenCode 免费模型中转：豆包端口配置无效：{config.get('doubao_port')}")
         else:
             self._doubao_port = dport
-        self._doubao_model_key = str(config.get("doubao_model") or config.get("doubao_model_key") or "person-deepseek-v4-1-flash-261017").strip()
+        self._doubao_model_key = str(config.get("doubao_model") or config.get("doubao_model_key") or "3").strip()
+        if self._doubao_model_key not in ("0", "3"):
+            self._doubao_model_key = "3"
         try:
             session = self.get_data("doubao_session") or {}
             self._doubao_session_data = session if isinstance(session, dict) else {}
@@ -170,7 +172,8 @@ class OpenCodeFreeProxy(_PluginBase):
         return self._doubao_session_data if isinstance(self._doubao_session_data, dict) else {}
 
     def _get_doubao_model_key(self) -> str:
-        return self._doubao_model_key or "person-deepseek-v4-1-flash-261017"
+        key = str(self._doubao_model_key or "3").strip()
+        return key if key in ("0", "3") else "3"
 
     def _get_doubao_model_meta(self) -> Dict[str, Any]:
         key = self._get_doubao_model_key()
@@ -186,7 +189,9 @@ class OpenCodeFreeProxy(_PluginBase):
         if not persist:
             try:
                 cached = self.get_data("doubao_models") or []
-                if isinstance(cached, list) and cached and not force:
+                if isinstance(cached, list):
+                    cached = [m for m in cached if isinstance(m, dict) and m.get("model_item_key") in ("0", "3")]
+                if cached and not force:
                     self._doubao_models_cache = cached
                     self._doubao_models_at = now
                     return list(cached)
