@@ -27,7 +27,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机两个独立 OpenAI 兼容中转：OpenCode 免费模型（8787）与豆包网页版免费模型（8788，扫码登录、模型从豆包列表选择并标注费率）。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "1.1.11"
+    plugin_version = "1.1.12"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -890,9 +890,17 @@ class OpenCodeFreeProxy(_PluginBase):
                            else f"接口二（豆包）运行中但未登录：{doubao['base_url']} · 模型 {model_text}")
             content.append({"component": "VAlert", "props": {"id": "doubao-login-status", "type": status_type, "variant": "tonal", "text": status_text}})
             if doubao["logged_in"]:
-                logout_js = "(function(){if(!confirm('确定退出豆包登录？退出后需要重新扫码。'))return false;fetch('/api/v1/plugin/OpenCodeFreeProxy/doubao/logout_ui',{method:'POST'}).then(function(){location.reload();}).catch(function(){location.reload();});})();return false;"
+                logout_js = (
+                    "(function(){if(!confirm('确定退出豆包登录？退出后需要重新扫码。'))return false;"
+                    "fetch('/api/v1/plugin/OpenCodeFreeProxy/doubao/logout_ui',{method:'POST'}).then(function(){"
+                    "var b=document.getElementById('doubao-qr-box');if(b)b.style.display='flex';"
+                    "var img=document.getElementById('doubao-qr-img');if(img)img.src='/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t='+Date.now();"
+                    "var lo=document.getElementById('doubao-logout-wrap');if(lo)lo.style.display='none';"
+                    "var s=document.getElementById('doubao-login-status');if(s)s.innerText='已退出豆包登录，请用豆包 App 扫码登录';"
+                    "}).catch(function(){location.reload();});})();return false;"
+                )
                 logout_html = (
-                    f'<div style="margin:8px 0;"><button type="button" onclick="{esc(logout_js)}" style="padding:8px 14px;border-radius:6px;border:1px solid #c62828;background:#ffebee;color:#c62828;cursor:pointer;font-size:14px;font-weight:600;">退出豆包登录（退出后需重新扫码）</button></div>'
+                    f'<div id="doubao-logout-wrap" style="margin:8px 0;"><button type="button" onclick="{esc(logout_js)}" style="padding:8px 14px;border-radius:6px;border:1px solid #c62828;background:#ffebee;color:#c62828;cursor:pointer;font-size:14px;font-weight:600;">退出豆包登录（退出后需重新扫码）</button></div>'
                 )
                 content.append({"component": "div", "html": logout_html})
                 content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"已读取豆包模型列表 {doubao.get('models_count', 0)} 个；当前模型费率以豆包页面标注为准，要更换模型请到插件设置里选择。"}})
@@ -900,18 +908,19 @@ class OpenCodeFreeProxy(_PluginBase):
             db_openai = f"豆包 · OpenAI 兼容\nBase URL: {doubao['base_url']}\nAPI Key: public\nModel: {doubao['model_key']}\n费率: {doubao.get('model_rate')} / {free_text}"
             db_anthropic = f"豆包 · Anthropic 兼容\nBase URL: http://127.0.0.1:{doubao['port']}\nEndpoint: /v1/messages\nAPI Key: public\nModel: {doubao['model_key']}\n费率: {doubao.get('model_rate')} / {free_text}"
             content.append({"component": "div", "html": copy_block("豆包", db_openai, db_anthropic, "copy-doubao")})
-            if not doubao["logged_in"]:
-                qr_html = """
-<div id="doubao-qr-box" style="display:flex;flex-direction:column;align-items:center;margin:10px 0;">
-  <img id="doubao-qr-img" src="/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t=%d" alt="豆包登录二维码"
+            qr_display = "flex" if not doubao["logged_in"] else "none"
+            qr_src = f"/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t={int(time.time())}" if not doubao["logged_in"] else "data:image/gif;base64,R0lGODlhAQABAAAAACw="
+            qr_html = """
+<div id="doubao-qr-box" style="display:__DISPLAY__;flex-direction:column;align-items:center;margin:10px 0;">
+  <img id="doubao-qr-img" src="__SRC__" alt="豆包登录二维码"
        style="width:200px;height:200px;border-radius:8px;background:#fff;"
        onload="(function(){if(window.__doubaoPoll)return;window.__doubaoPoll=setInterval(function(){fetch('/api/v1/plugin/OpenCodeFreeProxy/doubao/login_poll',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){var x=d&&d.data;if(!x)return;var s=document.getElementById('doubao-login-status');if(x.logged_in){if(s)s.innerText='✅ 豆包登录成功，登录态已保存';var b=document.getElementById('doubao-qr-box');if(b)b.style.display='none';var ok=document.getElementById('doubao-login-success');if(ok)ok.style.display='block';if(window.__doubaoPoll){clearInterval(window.__doubaoPoll);window.__doubaoPoll=null;}}else if(x.qr_state==='scanned'){if(s)s.innerText='已扫码，请在手机上确认登录';}else if(x.qr_state==='expired'){if(s)s.innerText='二维码已过期，请点“刷新二维码”；只刷新二维码不会刷新页面';}}).catch(function(){});},2000);})()">
   <div style="margin:4px 0;color:#666;font-size:12px;">请用豆包 App 扫码并确认登录；登录成功会自动提示</div>
   <button type="button" onclick="document.getElementById('doubao-qr-img').src='/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t='+Date.now();return false;" style="padding:8px 14px;border-radius:6px;border:1px solid #1976d2;background:#e3f2fd;color:#1565c0;cursor:pointer;font-size:14px;">刷新二维码</button>
 </div>
 <div id="doubao-login-success" style="display:none;margin:8px 0;padding:8px 12px;border-radius:6px;background:#e8f5e9;color:#2e7d32;font-weight:600;">✅ 豆包登录成功，登录态已保存</div>
-""" % int(time.time())
-                content.append({"component": "div", "html": qr_html})
+""".replace("__DISPLAY__", qr_display).replace("__SRC__", qr_src)
+            content.append({"component": "div", "html": qr_html})
         else:
             content.append({"component": "VAlert", "props": {"type": "warning", "variant": "tonal", "text": f"接口二（豆包）未运行：{doubao['last_error'] or '未知错误'}"}})
 
