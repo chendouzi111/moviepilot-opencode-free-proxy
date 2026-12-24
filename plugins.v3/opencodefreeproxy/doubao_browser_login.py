@@ -150,15 +150,33 @@ class BrowserDoubaoQRManager:
                     pass
                 time.sleep(1.0)
                 qr = page.locator("[data-testid=qrcode_image]")
-                qr.first.wait_for(state="visible", timeout=15000)
+                for attempt in range(3):
+                    try:
+                        qr.first.wait_for(state="visible", timeout=10000)
+                        break
+                    except Exception:
+                        close_promo()
+                        page.evaluate("""() => { const e = document.querySelector('[data-testid=to_login_button]') || [...document.querySelectorAll('button,span,div')].find(x => (x.innerText||'').trim()==='登录' && x.offsetParent!==null); if (e) e.click(); }""")
+                        time.sleep(2.0)
+                        try:
+                            page.evaluate("""() => { for (const e of document.querySelectorAll('button,div,span')) { const t=(e.innerText||'').trim(); if (t==='同意并继续'||t==='同意并登录'||t==='同意') { if (e.offsetParent!==null) { e.click(); return; } } } }""")
+                        except Exception:
+                            pass
+                        time.sleep(1.0)
                 # Make sure no promotional overlay is covering the QR before taking the screenshot.
-                for _ in range(5):
+                topmost = False
+                for _ in range(6):
                     topmost = page.evaluate("""() => { const el=document.querySelector('[data-testid=qrcode_image]'); if(!el) return false; const r=el.getBoundingClientRect(); const top=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2); return !!top && (top===el || el.contains(top)); }""")
                     if topmost:
                         break
                     close_promo()
                     time.sleep(1.0)
-                self.qr_bytes = qr.first.screenshot()
+                if not topmost:
+                    raise RuntimeError("豆包登录二维码被弹窗遮挡")
+                bbox = qr.first.bounding_box()
+                if not bbox or bbox.get("width", 0) < 50 or bbox.get("height", 0) < 50:
+                    raise RuntimeError("豆包登录二维码尺寸异常")
+                self.qr_bytes = page.screenshot(clip=bbox)
                 self._set_state("waiting_scan", "请用豆包 App 扫码并确认登录")
                 deadline = time.time() + 150
                 while not self._cancel.is_set() and time.time() < deadline:

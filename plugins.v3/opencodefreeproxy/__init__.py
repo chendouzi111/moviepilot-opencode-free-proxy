@@ -26,7 +26,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机两个独立 OpenAI 兼容中转：OpenCode 免费模型（8787）与豆包网页版免费模型（8788，扫码登录、模型从豆包列表选择并标注费率）。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "1.1.8"
+    plugin_version = "1.1.9"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
