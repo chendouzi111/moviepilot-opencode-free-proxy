@@ -325,18 +325,20 @@ def _query_params(session: Dict[str, Any], model_key: str) -> Dict[str, str]:
         "device_id": str(dev.get("device_id") or "000000000000000"),
         "device_platform": "web",
         "doubao_device_platform": "web",
-        "doubao_pc_version": "3.28.7",
-        "pc_version": "3.28.7",
+        "doubao_pc_version": "3.51.3",
+        "pc_version": "3.51.3",
         "fp": str(dev.get("fp") or ""),
         "language": "zh",
+        "os": "windows",
         "pkg_type": "release_version",
-        "region": "",
+        "region": "CN",
         "samantha_web": "1",
-        "sys_region": "",
-        "tea_uuid": str(dev.get("device_id") or "000000000000000"),
+        "sys_region": "CN",
+        "tea_uuid": str(dev.get("web_id") or dev.get("device_id") or "000000000000000"),
         "use-olympus-account": "1",
         "version_code": "20800",
         "web_id": str(dev.get("web_id") or "0000000000000000000"),
+        "web_platform": "browser",
         "web_tab_id": str(uuid.uuid4()),
         "tz_name": "Asia/Shanghai",
     }
@@ -348,20 +350,22 @@ def _headers(session: Dict[str, Any]) -> Dict[str, str]:
     cookie_text = "; ".join(f"{k}={v}" for k, v in cookies.items())
     csrf = str(cookies.get("passport_csrf_token") or "").strip()
     headers = {
-        "accept": "*/*",
-        "accept-language": "zh-CN,zh;q=0.9",
-        "content-type": "application/json",
-        "cookie": cookie_text,
-        "origin": "https://www.doubao.com",
+        "x-flow-trace": f"04-{secrets.randbits(53):016x}{secrets.randbits(53):016x}-{secrets.randbits(48):016x}-01",
+        "sec-ch-ua-platform": '"Linux"',
         "referer": "https://www.doubao.com/chat/",
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
-        "sec-ch-ua": '"Chromium";v="147", "Not.A/Brand";v="8"',
+        "sec-ch-ua": '"Chromium";v="146", "Not-A.Brand";v="24", "Google Chrome";v="146"',
         "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
-        "sec-fetch-dest": "empty",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-site": "same-origin",
         "agw-js-conv": "str, str",
+        "last-event-id": "undefined",
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
+        "content-type": "application/json",
+        "accept": "*/*",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "accept-encoding": "gzip, deflate",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "cookie": cookie_text,
     }
     if csrf:
         headers["x-tt-passport-csrf-token"] = csrf
@@ -369,7 +373,8 @@ def _headers(session: Dict[str, Any]) -> Dict[str, str]:
 
 def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation_id: str = "", extra_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     now_ms = int(time.time() * 1000)
-    need_deep_think = 0 if str(model_key or "3") == "0" else 3
+    key = str(model_key or "3")
+    need_deep_think = 0 if key == "0" else 3
     return {
         "client_meta": {
             "local_conversation_id": f"local_{random.randrange(10 ** 15, 3 * 10 ** 15)}",
@@ -377,6 +382,7 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
             "bot_id": DEFAULT_BOT_ID,
             "last_section_id": "",
             "last_message_index": None,
+            "local_permissions": [{"permission_name": n, "status": 3} for n in LOCATION_PERMISSIONS],
         },
         "messages": [{
             "local_message_id": _uuid1(),
@@ -389,6 +395,7 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
                 "block_id": str(uuid.uuid4()),
                 "parent_id": "",
                 "meta_info": [],
+                "extra_info": {},
                 "append_fields": [],
             }],
             "message_status": 0,
@@ -399,8 +406,8 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
             "collect_id": "",
             "is_audio": False,
             "answer_with_suggest": False,
-            "tts_switch": False,
             "agent_mode": 2,
+            "tts_switch": False,
             "need_deep_think": need_deep_think,
             "click_clear_context": False,
             "from_suggest": False,
@@ -416,10 +423,10 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
             "unique_key": _uuid1(),
             "start_seq": 0,
             "need_create_conversation": not bool(conversation_id),
-            "conversation_init_option": {"project_id": "", "need_ack_conversation": True},
+            "conversation_init_option": {"need_ack_conversation": True},
             "conversation_init_ext": {
-                "model_item_key": str(model_key or "3"),
-                "reasoning_effort": str(need_deep_think),
+                "model_item_key": key,
+                "reasoning_effort": "3",
                 "mode_id": "1",
             },
             "regen_query_id": [],
@@ -430,14 +437,19 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
             "shared_app_name": "",
             "shared_app_id": "",
             "sse_recv_event_options": {"support_chunk_delta": True},
+            "support_lazy_fetch_stream": True,
             "is_ai_playground": False,
-            "is_old_user": True,
+            "is_old_user": False,
+            "general_task_param": {"server_do_compare": True},
+            "queue_client_state": {"queue_enabled": True, "queue_is_empty": True, "queue_submit_mode": 2},
             "recovery_option": {"is_recovery": False, "req_create_time_sec": now_ms // 1000, "append_sse_event_scene": 0},
             "message_storage_type": 0,
+            "related_deleted_message_ids": {},
+            "connector_info_list": [],
             "model_config": {
-                "model_item_key": str(model_key or "3"),
+                "model_item_key": key,
                 "model_extra_params": dict(extra_params or {}),
-                "reasoning_effort": need_deep_think,
+                "reasoning_effort": 3,
             },
             "aggregate_params": {
                 "mention_skill_list": "[]",
@@ -445,19 +457,22 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
                 "mention_ext": "[{}]",
                 "conversation_mode": "1",
                 "mode_id": "1",
-                "model_item_key": str(model_key or "3"),
+                "model_item_key": key,
                 "agent_mode": "2",
-                "reasoning_effort": str(need_deep_think),
+                "reasoning_effort": "3",
                 "provider_id": "",
             },
             "conversation_mode": 1,
         },
         "user_context": [],
         "ext": {
-            "use_deep_think": str(need_deep_think),
+            "agent_mode": "2",
+            "use_deep_think": "0",
             "sub_conv_firstmet_type": "1",
-            "fp": str((session_fp(extra_params))),
+            "general_task_param": "{\"server_do_compare\":true}",
             "collection_id": "",
+            "is_finish": "1",
+            "conversation_init_option": "{\"need_ack_conversation\":true}",
             "commerce_credit_config_enable": "0",
         },
     }
@@ -478,9 +493,20 @@ def doubao_stream(session: Dict[str, Any], text: str, model_key: str, reasoning_
     if not cookies.get("sessionid"):
         raise DoubaoError("豆包未登录，请先扫码登录", 401)
     body = build_body(text, model_key, reasoning_level, extra_params=extra_params)
-    payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    url = f"{DOUBAO_API_URL}?{urllib.parse.urlencode(_query_params(session, model_key))}"
+    payload_text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    payload = payload_text.encode("utf-8")
+    query = urllib.parse.urlencode(_query_params(session, model_key))
     headers = _headers(session)
+    try:
+        try:
+            from .abogus import ABogus
+        except Exception:  # pragma: no cover
+            from abogus import ABogus
+        signature = ABogus(headers.get("user-agent") or "").get_value(query, body=payload_text)
+        query = query + "&a_bogus=" + urllib.parse.quote(signature, safe="")
+    except Exception:  # noqa: BLE001
+        pass
+    url = f"{DOUBAO_API_URL}?{query}"
     headers["content-length"] = str(len(payload))
     timeout = httpx.Timeout(300.0, connect=30.0)
     with httpx.Client(timeout=timeout, follow_redirects=True, trust_env=False) as client:
