@@ -125,18 +125,21 @@ class BrowserDoubaoQRManager:
                 )
                 page = context.new_page()
                 page.goto("https://www.doubao.com/chat/", wait_until="domcontentloaded", timeout=60000)
-                time.sleep(3.0)
-                # Close promotional modal if present (the close control is an icon button with aria-label).
-                page.evaluate("""() => {
-                    for (const e of document.querySelectorAll('button')) {
-                        const t = (e.innerText || '').trim();
-                        const a = (e.getAttribute('aria-label') || '').trim();
-                        if (a === '关闭' || a.toLowerCase() === 'close' || t === '关闭' || t === '×' || t === '✕') {
-                            if (e.offsetParent !== null) e.click();
+                time.sleep(5.0)
+
+                def close_promo():
+                    page.evaluate("""() => {
+                        for (const e of document.querySelectorAll('button')) {
+                            const t = (e.innerText || '').trim();
+                            const a = (e.getAttribute('aria-label') || '').trim();
+                            if (a === '关闭' || a.toLowerCase() === 'close' || t === '关闭' || t === '×' || t === '✕') {
+                                if (e.offsetParent !== null) e.click();
+                            }
                         }
-                    }
-                }""")
-                time.sleep(1.2)
+                    }""")
+
+                close_promo()
+                time.sleep(1.0)
                 # Open login modal using the real login button. Keep the default Doubao/Feishu QR tab.
                 page.evaluate("""() => { const e = document.querySelector('[data-testid=to_login_button]') || [...document.querySelectorAll('button,span,div')].find(x => (x.innerText||'').trim()==='登录' && x.offsetParent!==null); if (e) e.click(); }""")
                 time.sleep(2.0)
@@ -145,9 +148,16 @@ class BrowserDoubaoQRManager:
                     page.evaluate("""() => { for (const e of document.querySelectorAll('button,div,span')) { const t=(e.innerText||'').trim(); if (t==='同意并继续'||t==='同意并登录'||t==='同意') { if (e.offsetParent!==null) { e.click(); return; } } } }""")
                 except Exception:
                     pass
-                time.sleep(1.5)
+                time.sleep(1.0)
                 qr = page.locator("[data-testid=qrcode_image]")
                 qr.first.wait_for(state="visible", timeout=15000)
+                # Make sure no promotional overlay is covering the QR before taking the screenshot.
+                for _ in range(5):
+                    topmost = page.evaluate("""() => { const el=document.querySelector('[data-testid=qrcode_image]'); if(!el) return false; const r=el.getBoundingClientRect(); const top=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2); return !!top && (top===el || el.contains(top)); }""")
+                    if topmost:
+                        break
+                    close_promo()
+                    time.sleep(1.0)
                 self.qr_bytes = qr.first.screenshot()
                 self._set_state("waiting_scan", "请用豆包 App 扫码并确认登录")
                 deadline = time.time() + 150
