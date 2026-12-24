@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import random
+import re
 import secrets
 import threading
 import time
@@ -27,8 +28,6 @@ except Exception:  # pragma: no cover
 
 DOUBAO_API_URL = "https://www.doubao.com/chat/completion"
 DEFAULT_MODEL_KEY = "person-deepseek-v4-1-flash-261214"
-DEFAULT_ARK_BASE = "https://ark.cn-beijing.volces.com/api/v3"
-DEFAULT_ARK_MODEL = "deepseek-v4-1-flash-261214"
 DEFAULT_BOT_ID = "7338286299411103781"
 DEFAULT_CHROMIUM = "147.0.7727.149"
 LOCATION_PERMISSIONS = ("ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION")
@@ -41,7 +40,6 @@ MODEL_ALIASES = {
     "doubao-free": DEFAULT_MODEL_KEY,
     "doubao": DEFAULT_MODEL_KEY,
 }
-ARK_ALIASES = {"doubao-ark", "ark", DEFAULT_ARK_MODEL, "deepseek-v4-1-flash-261214"}
 
 
 class DoubaoError(RuntimeError):
@@ -52,14 +50,110 @@ class DoubaoError(RuntimeError):
         self.status = status
 
 
-def resolve_model(model: str, default_key: str = DEFAULT_MODEL_KEY) -> Tuple[str, str]:
-    """Return (display_model, model_item_key)."""
+def resolve_model(model: str, selected_key: str = DEFAULT_MODEL_KEY) -> Tuple[str, str]:
+    """Return (display_model, model_item_key). ``ds-4.1-1214`` maps to the selected Doubao model."""
     name = str(model or "ds-4.1-1214").strip()
-    if name in MODEL_ALIASES:
-        return name, default_key or MODEL_ALIASES[name]
-    if name.startswith("person-"):
+    key = str(selected_key or "").strip()
+    if name in MODEL_ALIASES or name in ("", "ds-4.1-1214", "doubao-free", "doubao"):
+        return name or "ds-4.1-1214", key or DEFAULT_MODEL_KEY
+    if name.startswith("person-") or name.startswith("seed-") or name in ("0", "3", "5", "9"):
         return name, name
-    return name, default_key or DEFAULT_MODEL_KEY
+    return name, key or DEFAULT_MODEL_KEY
+
+
+def _parse_rate(tag_list: Any) -> Dict[str, Any]:
+    tags = []
+    if isinstance(tag_list, list):
+        for t in tag_list:
+            if isinstance(t, dict) and t.get("text"):
+                tags.append(str(t["text"]))
+    text = "；".join(tags)
+    mult = None
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*[xX]", text)
+    if m:
+        try:
+            mult = float(m.group(1))
+        except ValueError:
+            mult = None
+    free = ("免费" in text) or (mult is not None and mult <= 0)
+    if free:
+        rate_display = "免费"
+    elif mult is not None:
+        rate_display = f"{mult:g}x"
+    elif text:
+        rate_display = text
+    else:
+        rate_display = "费率未标注"
+    return {"tag": text, "rate_multiplier": mult, "free": free, "rate_display": rate_display, "tags": tags}
+
+
+def fetch_model_list(session: Dict[str, Any], timeout: float = 20.0) -> List[Dict[str, Any]]:
+    """Read the logged-in Doubao web model list from the server-rendered chat page."""
+    cookies = session.get("cookies") or {}
+    if not cookies.get("sessionid"):
+        raise DoubaoError("豆包未登录", 401)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()),
+    }
+    with httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0), follow_redirects=True, trust_env=False) as client:
+        resp = client.get("https://www.doubao.com/chat/", headers=headers)
+        if resp.status_code != 200:
+            raise DoubaoError(f"读取豆包模型列表失败：HTTP {resp.status_code}", resp.status_code)
+        html = resp.text
+    m = re.search(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*;?\s*</script>", html, re.S)
+    if not m:
+        raise DoubaoError("读取豆包模型列表失败：页面数据缺失", 502)
+    try:
+        data = json.loads(m.group(1))
+    except Exception as exc:  # noqa: BLE001
+        raise DoubaoError(f"读取豆包模型列表失败：解析数据失败 {exc}", 502)
+    entries: List[Dict[str, Any]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            ml = node.get("model_list")
+            if isinstance(ml, dict) and isinstance(ml.get("item_list"), list):
+                for it in ml["item_list"]:
+                    if isinstance(it, dict) and it.get("model_item_key") and it.get("name"):
+                        entries.append(it)
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data)
+    seen = set()
+    models: List[Dict[str, Any]] = []
+    for it in entries:
+        key = str(it.get("model_item_key") or "").strip()
+        name = str(it.get("name") or "").strip()
+        if not key or not name or key in seen:
+            continue
+        if name in ("快速", "专家") or key in ("0", "3"):
+            continue
+        seen.add(key)
+        rate = _parse_rate(it.get("tag_list"))
+        extra = it.get("model_extra_params") if isinstance(it.get("model_extra_params"), dict) else {}
+        effort = it.get("reasoning_effort_config") if isinstance(it.get("reasoning_effort_config"), dict) else {}
+        default_level = effort.get("default_level") if effort else None
+        label = f"{name} · 免费调用" if rate["free"] else f"{name} · {rate['rate_display']} · 非免费"
+        models.append({
+            "id": key,
+            "model_item_key": key,
+            "name": name,
+            "rate_display": rate["rate_display"],
+            "rate_multiplier": rate["rate_multiplier"],
+            "free": rate["free"],
+            "rate_tag": rate["tag"],
+            "model_extra_params": extra,
+            "default_reasoning_level": default_level,
+            "label": label,
+        })
+    return models
 
 
 def messages_to_text(messages: List[Dict[str, Any]]) -> str:
@@ -149,7 +243,7 @@ def _headers(session: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
-def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation_id: str = "") -> Dict[str, Any]:
+def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation_id: str = "", extra_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     now_ms = int(time.time() * 1000)
     return {
         "client_meta": {
@@ -224,7 +318,7 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
             "connector_info_list": [],
             "model_config": {
                 "model_item_key": model_key,
-                "model_extra_params": {"memory_profile": "300k_230", "total_window_size": "300000"},
+                "model_extra_params": dict(extra_params or {"memory_profile": "300k_230", "total_window_size": "300000"}),
                 "reasoning_effort": reasoning_level,
             },
             "aggregate_params": {
@@ -253,12 +347,12 @@ def build_body(text: str, model_key: str, reasoning_level: int = 5, conversation
     }
 
 
-def doubao_stream(session: Dict[str, Any], text: str, model_key: str, reasoning_level: int = 5) -> Iterator[Dict[str, Any]]:
+def doubao_stream(session: Dict[str, Any], text: str, model_key: str, reasoning_level: int = 5, extra_params: Optional[Dict[str, Any]] = None) -> Iterator[Dict[str, Any]]:
     """Yield {'type':'delta'|'reasoning'|'error'|'done', ...} from Doubao web."""
     cookies = session.get("cookies") or {}
     if not cookies.get("sessionid"):
         raise DoubaoError("豆包未登录，请先扫码登录", 401)
-    body = build_body(text, model_key, reasoning_level)
+    body = build_body(text, model_key, reasoning_level, extra_params=extra_params)
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     url = f"{DOUBAO_API_URL}?{urllib.parse.urlencode(_query_params(session, model_key))}"
     headers = _headers(session)
@@ -307,29 +401,6 @@ def doubao_stream(session: Dict[str, Any], text: str, model_key: str, reasoning_
                 if data.get("error"):
                     raise DoubaoError(str(data["error"])[:500])
     yield {"type": "done"}
-
-
-def ark_chat(api_key: str, base_url: str, model: str, messages: List[Dict[str, Any]], stream: bool) -> Any:
-    """Call official Volcengine Ark OpenAI-compatible endpoint."""
-    if not api_key:
-        raise DoubaoError("未配置火山方舟 API Key", 401)
-    url = (base_url or DEFAULT_ARK_BASE).rstrip("/") + "/chat/completions"
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    payload = {"model": model or DEFAULT_ARK_MODEL, "messages": messages, "stream": bool(stream)}
-    if stream:
-        client = httpx.Client(timeout=httpx.Timeout(300.0, connect=30.0), trust_env=False)
-        req = client.build_request("POST", url, headers=headers, json=payload)
-        resp = client.send(req, stream=True)
-        if resp.status_code != 200:
-            raw = resp.read().decode("utf-8", "replace")[:500]
-            resp.close(); client.close()
-            raise DoubaoError(f"方舟上游 HTTP {resp.status_code}: {raw}", resp.status_code)
-        return client, resp
-    with httpx.Client(timeout=httpx.Timeout(300.0, connect=30.0), trust_env=False) as client:
-        resp = client.post(url, headers=headers, json=payload)
-        if resp.status_code != 200:
-            raise DoubaoError(f"方舟上游 HTTP {resp.status_code}: {resp.text[:500]}", resp.status_code)
-        return resp.json()
 
 
 class DoubaoQRManager:
@@ -423,10 +494,11 @@ class DoubaoHandler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "service": "doubao-free-proxy", "model": "ds-4.1-1214"})
             return
         if path in ("/v1/models", "/models"):
+            key = plugin._get_doubao_model_key()
+            meta = plugin._get_doubao_model_meta()
             data = [
-                {"id": "ds-4.1-1214", "object": "model", "owned_by": "doubao-web"},
-                {"id": "deepseek-v4-1-flash-261214", "object": "model", "owned_by": "volcengine-ark"},
-                {"id": "doubao-ark", "object": "model", "owned_by": "volcengine-ark"},
+                {"id": key, "object": "model", "owned_by": "doubao-web", "name": meta.get("name") or key, "rate": meta.get("rate_display") or "未知", "free": bool(meta.get("free"))},
+                {"id": "ds-4.1-1214", "object": "model", "owned_by": "doubao-web", "name": meta.get("name") or key, "rate": meta.get("rate_display") or "未知", "free": bool(meta.get("free"))},
             ]
             self._json(200, {"object": "list", "data": data})
             return
@@ -449,50 +521,13 @@ class DoubaoHandler(BaseHTTPRequestHandler):
         model = str(body.get("model") or "ds-4.1-1214")
         messages = body.get("messages") or []
         stream = bool(body.get("stream", False))
-        if model in ARK_ALIASES:
-            self._handle_ark(plugin, messages, model, stream)
-            return
         self._handle_doubao(plugin, messages, model, stream)
-
-    def _handle_ark(self, plugin, messages, model, stream):
-        try:
-            ark_model = plugin._get_ark_model()
-            result = ark_chat(plugin._get_ark_api_key(), plugin._get_ark_base_url(), ark_model, messages, stream)
-            if stream:
-                client, resp = result
-                try:
-                    self._stream_ark(resp, model)
-                finally:
-                    resp.close(); client.close()
-            else:
-                self._json(200, result)
-        except DoubaoError as exc:
-            self._json(exc.status or 502, {"error": {"message": str(exc)}})
-        except Exception as exc:  # noqa: BLE001
-            self._json(502, {"error": {"message": f"ark failed: {exc}"}})
-
-    def _stream_ark(self, resp, model):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
-        try:
-            for line in resp.iter_lines():
-                if not line:
-                    continue
-                data = ("data: " + line[5:].strip() + "\n\n") if line.startswith("data:") else None
-                if data:
-                    raw = data.encode("utf-8")
-                    self.wfile.write(("%x\r\n" % len(raw)).encode() + raw + b"\r\n")
-                    self.wfile.flush()
-            self.wfile.write(b"0\r\n\r\n"); self.wfile.flush()
-        except Exception:
-            self.close_connection = True
 
     def _handle_doubao(self, plugin, messages, model, stream):
         session = plugin._doubao_session()
         _, model_key = resolve_model(model, plugin._get_doubao_model_key())
+        meta = plugin._get_doubao_model_meta()
+        extra = meta.get("model_extra_params") if isinstance(meta, dict) else None
         text = messages_to_text(messages)
         if not text:
             self._json(400, {"error": {"message": "messages is empty"}})
@@ -501,7 +536,7 @@ class DoubaoHandler(BaseHTTPRequestHandler):
             if not session.get("cookies", {}).get("sessionid"):
                 raise DoubaoError("豆包未登录，请先在插件里扫码登录", 401)
             if stream:
-                gen = doubao_stream(session, text, model_key)
+                gen = doubao_stream(session, text, model_key, extra_params=extra)
                 first = next(gen, None)
                 if first is None or first.get("type") == "error":
                     raise DoubaoError((first or {}).get("message") or "豆包无响应", 502)
@@ -513,7 +548,7 @@ class DoubaoHandler(BaseHTTPRequestHandler):
                 self._write_doubao_stream(gen, first, model)
             else:
                 parts = []
-                for ev in doubao_stream(session, text, model_key):
+                for ev in doubao_stream(session, text, model_key, extra_params=extra):
                     if ev.get("type") == "delta":
                         parts.append(ev.get("text") or "")
                     elif ev.get("type") == "error":
@@ -527,23 +562,6 @@ class DoubaoHandler(BaseHTTPRequestHandler):
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
                 })
         except Exception as exc:  # noqa: BLE001
-            # Fallback to Ark if configured
-            if plugin._get_ark_api_key():
-                try:
-                    ark_model = plugin._get_ark_model()
-                    result = ark_chat(plugin._get_ark_api_key(), plugin._get_ark_base_url(), ark_model, messages, stream)
-                    if stream:
-                        client, resp = result
-                        try:
-                            self._stream_ark(resp, model)
-                        finally:
-                            resp.close(); client.close()
-                    else:
-                        self._json(200, result)
-                    return
-                except Exception as ark_exc:  # noqa: BLE001
-                    self._json(502, {"error": {"message": f"豆包失败：{exc}；方舟备用也失败：{ark_exc}"}})
-                    return
             status = getattr(exc, "status", None) or 502
             self._json(status, {"error": {"message": str(exc)}})
 

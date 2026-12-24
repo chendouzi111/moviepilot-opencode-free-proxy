@@ -70,7 +70,7 @@ class BrowserDoubaoQRManager:
             self._started_at = time.time()
             self._thread = threading.Thread(target=self._run, name="DoubaoBrowserLogin", daemon=True)
             self._thread.start()
-            for _ in range(150):
+            for _ in range(600):
                 if self.qr_bytes or not self._thread.is_alive():
                     break
                 time.sleep(0.1)
@@ -78,6 +78,19 @@ class BrowserDoubaoQRManager:
 
     def cancel(self) -> None:
         self._cancel.set()
+
+    def restart(self) -> Dict[str, Any]:
+        """Cancel the current QR (if any) and immediately generate a fresh one."""
+        self.cancel()
+        th = self._thread
+        if th is not None and th.is_alive():
+            try:
+                th.join(timeout=6.0)
+            except Exception:
+                pass
+        self._thread = None
+        self.qr_bytes = b""
+        return self.start()
 
     def _set_state(self, state: str, message: str) -> None:
         self.state = state
