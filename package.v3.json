@@ -1,0 +1,18 @@
+{
+  "OpenCodeFreeProxy": {
+    "name": "OpenCode 免费模型中转",
+    "description": "在本机 127.0.0.1 启动 OpenAI 兼容中转，把请求补成 OpenCode 客户端格式，提供 deepseek-v4.1-flash-free 免费模型。",
+    "labels": "工具,AI,中转",
+    "version": "1.0.0",
+    "icon": "opencodefreeproxy.png",
+    "author": "chendouzi",
+    "level": 1,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v1.0.0": "初始版本：内嵌 OpenCode 免费模型本地中转，提供状态查询与测试接口"
+    },
+    "plugin_readme": "https://raw.githubusercontent.com/chendouzi111/moviepilot-opencode-free-proxy/main/plugins.v3/opencodefreeproxy/README.md",
+    "repo": "https://github.com/chendouzi111/moviepilot-opencode-free-proxy",
+    "project_url": "https://github.com/chendouzi111/moviepilot-opencode-free-proxy"
+  }
+}
