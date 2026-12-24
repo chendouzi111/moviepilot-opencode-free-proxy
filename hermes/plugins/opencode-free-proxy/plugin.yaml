@@ -1,0 +1,5 @@
+name: opencode-free-proxy
+version: 1.0.0
+description: "OpenCode 免费模型本机中转：仅监听 127.0.0.1，提供 OpenAI 兼容接口与 deepseek-v4.1-flash-free 模型。"
+author: chendouzi
+provides_hooks: []

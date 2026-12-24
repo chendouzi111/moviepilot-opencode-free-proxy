@@ -1,0 +1,5 @@
+name: opencode-free-provider
+kind: model-provider
+version: 1.0.0
+description: "OpenCode 免费模型（本地 18789 中转）：deepseek-v4.1-flash-free"
+author: chendouzi
