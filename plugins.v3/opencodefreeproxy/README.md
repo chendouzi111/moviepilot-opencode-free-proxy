@@ -17,7 +17,7 @@ MoviePilot v3 插件：在插件容器本机启动两个**互相独立**的 Open
 
 ## 测试
 
-- 插件页有「测试 OpenCode（看 200/429）」按钮，直接打开测试结果：200 表示可用，429 表示免费额度被限流。
+- 插件页有「测试 OpenCode（看 200/429）」按钮，点击后在当前页面内显示 HTTP 状态：200 表示可用，429 表示免费额度被限流，不会跳转新页面。
 - 管理接口：`POST /api/v1/plugin/OpenCodeFreeProxy/proxy/test`（OpenCode）与 `POST /api/v1/plugin/OpenCodeFreeProxy/doubao/test`（豆包）。
 
 每个接口只监听 `127.0.0.1`，不要映射到公网。豆包网页版登录态会过期，过期后重新扫码；费率/免费额度以豆包页面实际为准。

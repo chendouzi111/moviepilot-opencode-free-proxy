@@ -26,7 +26,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机两个独立 OpenAI 兼容中转：OpenCode 免费模型（8787）与豆包网页版免费模型（8788，扫码登录、模型从豆包列表选择并标注费率）。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "1.1.4"
+    plugin_version = "1.1.5"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -734,10 +734,19 @@ class OpenCodeFreeProxy(_PluginBase):
             content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "接口一（OpenCode）未启用。"}})
         elif status["running"]:
             content.append({"component": "VAlert", "props": {"type": "success", "variant": "tonal", "text": f"接口一（OpenCode）运行中：{status['base_url']} · API Key public · 模型 {status['model']}"}})
+            test_js = (
+                "fetch('/api/v1/plugin/OpenCodeFreeProxy/opencode/test', {cache: 'no-store'})"
+                ".then(function(r){return r.json();})"
+                ".then(function(d){var el=document.getElementById('opencode-test-result');"
+                "if(el){el.innerText='OpenCode 测试结果：HTTP ' + d.http_status + (d.rate_limited ? '（429 免费额度限流）' : (d.http_status === 200 ? '（200 正常）' : ''));"
+                "el.style.display='block';}})"
+                ".catch(function(e){var el=document.getElementById('opencode-test-result');if(el){el.innerText='OpenCode 测试失败：' + e;el.style.display='block';}})"
+            )
             content.append({"component": "div", "props": {"class": "d-flex align-center flex-wrap ga-2 my-2"}, "content": [
-                {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-flask", "href": "/api/v1/plugin/OpenCodeFreeProxy/opencode/test", "target": "_blank"}, "content": "测试 OpenCode（看 200/429）"},
-                {"component": "span", "props": {"class": "text-body-2 text-medium-emphasis"}, "content": "点击打开测试结果：正常为 200，免费额度限流为 429"},
+                {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-flask", "onClick": test_js}, "content": "测试 OpenCode（看 200/429）"},
+                {"component": "span", "props": {"class": "text-body-2 text-medium-emphasis"}, "content": "点击后在页面内显示结果：正常为 200，免费额度限流为 429"},
             ]})
+            content.append({"component": "div", "props": {"id": "opencode-test-result", "class": "text-body-2 font-weight-medium mt-1", "style": "display: none;"}, "content": ""})
         else:
             content.append({"component": "VAlert", "props": {"type": "warning", "variant": "tonal", "text": f"接口一（OpenCode）未运行：{status['last_error'] or '未知错误'}"}})
         doubao = self._doubao_status_dict()
