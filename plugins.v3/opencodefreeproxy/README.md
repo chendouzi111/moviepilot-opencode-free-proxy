@@ -1,30 +1,39 @@
 # 免费模型中转
 
-MoviePilot v3 插件：在插件容器本机启动两个**互相独立**的模型接口，每个接口同时兼容 OpenAI 和 Anthropic 两套协议，API Key 固定为 `public`。
+MoviePilot v3 插件：在插件容器本机启动 OpenCode 免费模型本地中转（`127.0.0.1:8787`），同时兼容 OpenAI 与 Anthropic 两套协议，API Key 固定为 `public`。
 
-| 模型接口 | 端口 | OpenAI 兼容 Base URL | Anthropic 兼容 Base URL | 模型 |
-| --- | --- | --- | --- | --- |
-| 接口一：OpenCode | 8787 | `http://127.0.0.1:8787/v1` | `http://127.0.0.1:8787` | `deepseek-v4.1-flash-free` |
-| 接口二：豆包 | 8788 | `http://127.0.0.1:8788/v1` | `http://127.0.0.1:8788` | 插件设置里选中的豆包模型 |
+| 协议 | Base URL | 端点 |
+| --- | --- | --- |
+| OpenAI 兼容 | `http://127.0.0.1:8787/v1` | `POST /v1/chat/completions`、`GET /v1/models` |
+| Anthropic 兼容 | `http://127.0.0.1:8787` | `POST /v1/messages`（支持流式 SSE） |
 
-- OpenAI 兼容端点：`POST /v1/chat/completions`、`GET /v1/models`
-- Anthropic 兼容端点：`POST /v1/messages`（支持流式 SSE）
+- 模型：`deepseek-v4.1-flash-free`
 - 认证：OpenAI 用 `Authorization: Bearer public`；Anthropic 用 `x-api-key: public`（也接受 Bearer public）
 
-## 豆包登录与退出
+## 实现方式（参考 Magpie `@magpie-community/opencode-zen-free-auth`）
 
-打开插件页会显示真实豆包登录二维码（使用 MoviePilot 自带 Chromium 打开豆包网页登录窗口，自动处理推广弹窗和用户协议）。用豆包 App 扫码并同意授权后，登录态保存在插件数据中。二维码过期点插件页上的「刷新二维码」即可，只刷新二维码图片，不会刷新整个页面。
+- 上游：`https://opencode.ai/inference/openai/v1/chat/completions`
+- 补齐 OpenCode 客户端请求头：`User-Agent: opencode/latest/<version>/cli`、`b3`、`traceparent`、`x-opencode-client`、`x-opencode-project`、`x-opencode-session`、`x-opencode-session-id`、`x-session-affinity`、`x-session-id`
+- 自动获取 OpenCode CLI 最新版本号（6 小时缓存）
+- 在 system 消息写入 OpenCode 的 `<env>` 环境块（工作目录、平台、`/tmp/opencode` 提示）
+- 保留 OpenCode 核心工具（`edit`、`glob`、`grep`、`read`、`shell`）；非 OpenCode 工具名改写为 `fn_<sha256>`，返回值再映射回原工具名，保证 MoviePilot 智能助手能正常调用工具
+- OpenCode Zen 免费通道会校验 Bun 请求指纹（同样的请求头/请求体用 Python/curl 直连会返回 `429 FreeUsageLimitError`）。因此插件启动一个本机 Bun 小助手（`bun_upstream.js`，监听 `127.0.0.1:8789`），由它向上游发请求并流式回传。
 
-插件页有「退出豆包登录」按钮；退出后登录态被清除，页面会重新显示二维码，需要重新扫码保存登录态。
+## Bun 运行时
 
-## 模型列表与费率
+插件按以下顺序查找 Bun：
 
-登录后插件会读取豆包账号的模型列表；插件设置页的「豆包模型」下拉框会列出模型、费率和是否免费（例如 `DeepSeek V4.1 Flash · 0.01x · 非免费`、`自动 · 免费调用`）。接口二使用你选中的模型。
+1. 插件设置里的 `bun_path`（可选）
+2. 环境变量 `OPENCODE_BUN_PATH`
+3. `/config/opencode-bun/bun`
+4. `/config/bin/bun`
+5. 系统 `PATH` 里的 `bun`
 
-## 一键复制与测试
+找不到 Bun 时插件仍可启动，但走 Python 直连，OpenCode 可能返回 429。插件页会显示 Bun 上游助手是否在运行。
 
-- 每个接口都有「复制 OpenAI 接口」「复制 Anthropic 接口」按钮，一键复制 Base URL、API Key、模型和费率。
-- 「测试 OpenCode（看 200/429）」按钮在当前插件页内直接显示 HTTP 状态：200 表示可用，429 表示免费额度被限流，不会跳转新页面。
-- 管理接口：`POST /api/v1/plugin/OpenCodeFreeProxy/proxy/test`（OpenCode）与 `POST /api/v1/plugin/OpenCodeFreeProxy/doubao/test`（豆包）。
+## 插件页
 
-服务只监听 `127.0.0.1`，不要映射到公网。豆包网页版登录态会过期，过期后重新扫码；费率/免费额度以豆包页面实际为准。
+- 「复制 OpenCode · OpenAI 接口」「复制 OpenCode · Anthropic 接口」一键复制 Base URL、API Key、模型。
+- 「测试 OpenCode 接口」在当前插件页内直接显示 HTTP 状态、耗时和回复：200 表示正常，429 表示免费额度被限流。
+
+服务只监听 `127.0.0.1`，不要映射到公网。免费额度/限流以 OpenCode 实际返回为准。

@@ -63,7 +63,7 @@ def anthropic_to_openai(body: Dict[str, Any]) -> Dict[str, Any]:
     """Convert an Anthropic /v1/messages request into an OpenAI chat body.
 
     Preserves tool_use / tool_result blocks as OpenAI tool_calls / tool messages so the
-    Doubao prompt layer can show the model a coherent tool-calling conversation.
+    upstream model sees a coherent tool-calling conversation.
     """
     messages: List[Dict[str, Any]] = []
     system = body.get("system")
