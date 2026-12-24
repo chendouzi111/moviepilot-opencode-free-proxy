@@ -126,30 +126,30 @@ class BrowserDoubaoQRManager:
                 page = context.new_page()
                 page.goto("https://www.doubao.com/chat/", wait_until="domcontentloaded", timeout=60000)
                 time.sleep(3.0)
-                # Close promotional modal if present (JS click bypasses overlays).
-                page.evaluate("""() => { for (const e of document.querySelectorAll('button')) { const t=(e.innerText||'').trim(); if (t==='关闭'||t==='close') e.click(); } }""")
-                time.sleep(1.0)
-                # Open login modal using the real login button.
+                # Close promotional modal if present (the close control is an icon button with aria-label).
+                page.evaluate("""() => {
+                    for (const e of document.querySelectorAll('button')) {
+                        const t = (e.innerText || '').trim();
+                        const a = (e.getAttribute('aria-label') || '').trim();
+                        if (a === '关闭' || a.toLowerCase() === 'close' || t === '关闭' || t === '×' || t === '✕') {
+                            if (e.offsetParent !== null) e.click();
+                        }
+                    }
+                }""")
+                time.sleep(1.2)
+                # Open login modal using the real login button. Keep the default Doubao/Feishu QR tab.
                 page.evaluate("""() => { const e = document.querySelector('[data-testid=to_login_button]') || [...document.querySelectorAll('button,span,div')].find(x => (x.innerText||'').trim()==='登录' && x.offsetParent!==null); if (e) e.click(); }""")
                 time.sleep(2.0)
-                # Choose Douyin one-click login.
-                page.evaluate("""() => { const e = document.querySelector('[data-testid=login_third_aweme_v2]'); if (e) e.click(); }""")
-                time.sleep(2.0)
-                # Accept user agreement / privacy prompt if present, then the Douyin QR auth page appears.
+                # Accept user agreement / privacy prompt if present; do NOT click the Douyin one-click login link.
                 try:
                     page.evaluate("""() => { for (const e of document.querySelectorAll('button,div,span')) { const t=(e.innerText||'').trim(); if (t==='同意并继续'||t==='同意并登录'||t==='同意') { if (e.offsetParent!==null) { e.click(); return; } } } }""")
                 except Exception:
                     pass
-                time.sleep(2.5)
-                qr_img = page.locator("img.qr")
-                if qr_img.count():
-                    qr_img.first.wait_for(state="visible", timeout=15000)
-                    self.qr_bytes = qr_img.first.screenshot()
-                else:
-                    qr = page.locator("[data-testid=qrcode_image]")
-                    qr.first.wait_for(state="visible", timeout=15000)
-                    self.qr_bytes = qr.first.screenshot()
-                self._set_state("waiting_scan", "请用抖音 App 扫码并同意授权")
+                time.sleep(1.5)
+                qr = page.locator("[data-testid=qrcode_image]")
+                qr.first.wait_for(state="visible", timeout=15000)
+                self.qr_bytes = qr.first.screenshot()
+                self._set_state("waiting_scan", "请用豆包 App 扫码并确认登录")
                 deadline = time.time() + 150
                 while not self._cancel.is_set() and time.time() < deadline:
                     cookies = {}

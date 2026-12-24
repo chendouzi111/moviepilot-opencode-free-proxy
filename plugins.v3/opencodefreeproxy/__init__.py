@@ -26,7 +26,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机两个独立 OpenAI 兼容中转：OpenCode 免费模型（8787）与豆包网页版免费模型（8788，扫码登录、模型从豆包列表选择并标注费率）。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "1.1.6"
+    plugin_version = "1.1.7"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -760,7 +760,7 @@ class OpenCodeFreeProxy(_PluginBase):
         logout_js = (
             "(function(){fetch('/api/v1/plugin/OpenCodeFreeProxy/doubao/logout_ui',{method:'POST'})"
             ".then(function(r){return r.json();}).then(function(d){if(d&&d.success){"
-            "var s=document.getElementById('doubao-login-status');if(s){s.innerText='已退出豆包，请用抖音 App 重新扫码登录';}"
+            "var s=document.getElementById('doubao-login-status');if(s){s.innerText='已退出豆包，请用豆包 App 重新扫码登录';}"
             "var b=document.getElementById('doubao-qr-box');if(b){b.style.display='flex';}"
             "var btn=document.getElementById('doubao-logout-btn');if(btn){btn.style.display='none';}"
             "var el=document.getElementById('doubao-qr-img');var im=el&&(el.tagName==='IMG'?el:el.querySelector('img'));"
@@ -828,7 +828,7 @@ class OpenCodeFreeProxy(_PluginBase):
             qr_src = ("data:image/gif;base64,R0lGODlhAQABAAAAACw=" if doubao["logged_in"]
                       else "/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t=" + str(int(time.time())))
             content.append({"component": "div", "props": {"id": "doubao-qr-box", "style": f"display:{qr_display};flex-direction:column;align-items:center;"}, "content": [
-                {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "请用抖音 App 扫描下方二维码登录豆包；二维码过期就点「刷新二维码」，只刷新二维码图片，不会刷新整个页面。"}},
+                {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "请用豆包 App 扫描下方二维码登录豆包；二维码过期就点「刷新二维码」，只刷新二维码图片，不会刷新整个页面。"}},
                 {"component": "div", "props": {"class": "d-flex justify-center my-4"}, "content": [
                     {"component": "VImg", "props": {"id": "doubao-qr-img", "src": qr_src, "width": 220, "height": 220, "alt": "豆包登录二维码", "class": "rounded"}},
                 ]},
