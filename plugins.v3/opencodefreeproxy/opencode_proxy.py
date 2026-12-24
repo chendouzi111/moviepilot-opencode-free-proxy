@@ -31,6 +31,18 @@ import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # ===== 可以通过环境变量覆盖的配置 =====
+try:
+    from .anthropic_compat import (
+        anthropic_error, anthropic_response, anthropic_stream_events,
+        anthropic_to_openai, is_public_auth,
+    )
+except Exception:  # pragma: no cover
+    from anthropic_compat import (
+        anthropic_error, anthropic_response, anthropic_stream_events,
+        anthropic_to_openai, is_public_auth,
+    )
+
+
 UPSTREAM_URL = os.environ.get(
     "OPENCODE_UPSTREAM", "https://opencode.ai/inference/openai/v1/chat/completions"
 )
@@ -308,8 +320,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0].rstrip("/")
+        if path in ("/v1/messages", "/messages"):
+            self._handle_anthropic()
+            return
         if path not in ("/v1/chat/completions", "/chat/completions"):
-            self._send_text(404, "use /v1/chat/completions")
+            self._send_text(404, "use /v1/chat/completions or /v1/messages")
+            return
+        if not is_public_auth(self.headers):
+            self._send_json(401, {"error": {"message": "invalid API key: use public"}})
             return
         try:
             n = int(self.headers.get("Content-Length", "0") or "0")
@@ -369,6 +387,81 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+
+    def _handle_anthropic(self):
+        if not is_public_auth(self.headers):
+            self._send_json(401, anthropic_error(401, "invalid x-api-key: use public", "authentication_error"))
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+        except Exception as exc:  # noqa: BLE001
+            self._send_json(400, anthropic_error(400, f"invalid JSON: {exc}"))
+            return
+        model = str(body.get("model") or "deepseek-v4.1-flash-free")
+        want_stream = bool(body.get("stream", False))
+        try:
+            up_body = build_upstream_body(anthropic_to_openai(body))
+            resp = open_upstream(up_body)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read() or b""
+            try:
+                detail = (json.loads(raw.decode("utf-8", "replace")).get("error") or {}).get("message") or raw[:300].decode("utf-8", "replace")
+            except Exception:
+                detail = raw[:300].decode("utf-8", "replace")
+            err_type = "rate_limit_error" if exc.code == 429 else "api_error"
+            self._send_json(exc.code, anthropic_error(exc.code, detail, err_type))
+            return
+        except Exception as exc:  # noqa: BLE001
+            self._send_json(502, anthropic_error(502, f"upstream failed: {exc}", "api_error"))
+            return
+        try:
+            if want_stream:
+                self.send_response(200)
+                self._cors()
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+
+                def chunks():
+                    for payload in sse_lines(resp):
+                        if payload == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(payload)
+                        except Exception:
+                            continue
+                        for ch in obj.get("choices") or []:
+                            delta = ch.get("delta") or {}
+                            text = delta.get("content")
+                            if text:
+                                yield str(text)
+
+                try:
+                    for ev in anthropic_stream_events(chunks(), model):
+                        raw = ev.encode("utf-8")
+                        self.wfile.write(("%x\r\n" % len(raw)).encode() + raw + b"\r\n")
+                        self.wfile.flush()
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                except Exception:
+                    self.close_connection = True
+            else:
+                result = aggregate_response(resp)
+                content = ""
+                try:
+                    content = (result["choices"][0]["message"].get("content") or "")
+                except Exception:
+                    pass
+                self._send_json(200, anthropic_response(content, model, result.get("usage")))
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
 
 def create_server(host: str, port: int) -> ThreadingHTTPServer:
     """Create the local proxy server (used by the MoviePilot plugin and CLI)."""

@@ -22,6 +22,17 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import httpx
 
 try:
+    from .anthropic_compat import (
+        anthropic_error, anthropic_response, anthropic_stream_events,
+        anthropic_to_openai, is_public_auth,
+    )
+except Exception:  # pragma: no cover
+    from anthropic_compat import (
+        anthropic_error, anthropic_response, anthropic_stream_events,
+        anthropic_to_openai, is_public_auth,
+    )
+
+try:
     from . import doubao_qr_login as qr_mod
 except Exception:  # pragma: no cover
     import doubao_qr_login as qr_mod
@@ -506,8 +517,14 @@ class DoubaoHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0].rstrip("/")
+        if path in ("/v1/messages", "/messages"):
+            self._handle_anthropic()
+            return
         if path != "/v1/chat/completions":
-            self._json(404, {"error": {"message": "use /v1/chat/completions"}})
+            self._json(404, {"error": {"message": "use /v1/chat/completions or /v1/messages"}})
+            return
+        if not is_public_auth(self.headers):
+            self._json(401, {"error": {"message": "invalid API key: use public"}})
             return
         try:
             n = int(self.headers.get("Content-Length", "0") or "0")
@@ -522,6 +539,75 @@ class DoubaoHandler(BaseHTTPRequestHandler):
         messages = body.get("messages") or []
         stream = bool(body.get("stream", False))
         self._handle_doubao(plugin, messages, model, stream)
+
+    def _handle_anthropic(self):
+        if not is_public_auth(self.headers):
+            self._json(401, anthropic_error(401, "invalid x-api-key: use public", "authentication_error"))
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0") or "0")
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("body must be JSON object")
+        except Exception as exc:  # noqa: BLE001
+            self._json(400, anthropic_error(400, f"invalid JSON: {exc}"))
+            return
+        plugin = self.server.plugin
+        original_model = str(body.get("model") or "ds-4.1-1214")
+        openai_body = anthropic_to_openai(body)
+        _, model_key = resolve_model(original_model, plugin._get_doubao_model_key())
+        meta = plugin._get_doubao_model_meta()
+        extra = meta.get("model_extra_params") if isinstance(meta, dict) else None
+        text = messages_to_text(openai_body.get("messages") or [])
+        stream = bool(body.get("stream", False))
+        session = plugin._doubao_session()
+        if not text:
+            self._json(400, anthropic_error(400, "messages is empty"))
+            return
+        try:
+            if not (session.get("cookies") or {}).get("sessionid"):
+                raise DoubaoError("豆包未登录，请先在插件里扫码登录", 401)
+            gen = doubao_stream(session, text, model_key, extra_params=extra)
+            if stream:
+                first = next(gen, None)
+                if first is None or first.get("type") == "error":
+                    raise DoubaoError((first or {}).get("message") or "豆包无响应", 502)
+
+                def chunks():
+                    if first.get("type") == "delta" and first.get("text"):
+                        yield str(first["text"])
+                    for ev in gen:
+                        if ev.get("type") == "delta" and ev.get("text"):
+                            yield str(ev["text"])
+                        elif ev.get("type") == "error":
+                            raise DoubaoError(ev.get("message") or "豆包错误", 502)
+
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                try:
+                    for event in anthropic_stream_events(chunks(), original_model):
+                        raw = event.encode("utf-8")
+                        self.wfile.write(("%x\r\n" % len(raw)).encode() + raw + b"\r\n")
+                        self.wfile.flush()
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                except Exception:
+                    self.close_connection = True
+            else:
+                parts = []
+                for ev in gen:
+                    if ev.get("type") == "delta":
+                        parts.append(ev.get("text") or "")
+                    elif ev.get("type") == "error":
+                        raise DoubaoError(ev.get("message") or "豆包错误", 502)
+                self._json(200, anthropic_response("".join(parts), original_model))
+        except Exception as exc:  # noqa: BLE001
+            status = getattr(exc, "status", None) or 502
+            err_type = "rate_limit_error" if status == 429 else ("authentication_error" if status == 401 else "api_error")
+            self._json(status, anthropic_error(status, str(exc), err_type))
 
     def _handle_doubao(self, plugin, messages, model, stream):
         session = plugin._doubao_session()

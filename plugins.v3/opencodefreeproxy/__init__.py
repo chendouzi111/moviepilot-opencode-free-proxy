@@ -26,7 +26,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机两个独立 OpenAI 兼容中转：OpenCode 免费模型（8787）与豆包网页版免费模型（8788，扫码登录、模型从豆包列表选择并标注费率）。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "1.1.5"
+    plugin_version = "1.1.6"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -504,18 +504,31 @@ class OpenCodeFreeProxy(_PluginBase):
         self._doubao_qr_manager().cancel()
         return {"success": True, "data": self._doubao_qr_manager().snapshot()}
 
-    def api_doubao_logout(self, payload: TokenPayload = Depends(verify_token)) -> Dict[str, Any]:
-        """清除已保存的豆包登录态（管理员）。"""
-        if not self._is_admin(payload):
-            return {"success": False, "message": "暂不可用"}
+    def _clear_doubao_login(self) -> None:
         self._doubao_session_data = {}
         self._doubao_models_cache = []
         self._doubao_models_at = 0.0
+        if self._doubao_qr is not None:
+            try:
+                self._doubao_qr.cancel()
+            except Exception:  # noqa: BLE001
+                pass
         try:
             self.save_data("doubao_session", {})
         except Exception:  # noqa: BLE001
             pass
+
+    def api_doubao_logout(self, payload: TokenPayload = Depends(verify_token)) -> Dict[str, Any]:
+        """清除已保存的豆包登录态（管理员）。"""
+        if not self._is_admin(payload):
+            return {"success": False, "message": "暂不可用"}
+        self._clear_doubao_login()
         return {"success": True, "data": self._doubao_status_dict()}
+
+    def api_doubao_logout_ui(self) -> Dict[str, Any]:
+        """插件页退出按钮使用：清除登录态，随后需重新扫码。"""
+        self._clear_doubao_login()
+        return {"success": True, "message": "已退出豆包，请重新扫码登录"}
 
     def api_doubao_test(self, payload: TokenPayload = Depends(verify_token)) -> Dict[str, Any]:
         """通过豆包本地中转发送测试消息（管理员）。"""
@@ -580,6 +593,7 @@ class OpenCodeFreeProxy(_PluginBase):
             {"path": "/doubao/qr/cancel", "endpoint": self.api_doubao_qr_cancel, "methods": ["POST"], "auth": "bear", "summary": "取消豆包扫码登录"},
             {"path": "/doubao/qr/debug", "endpoint": self.api_doubao_qr_debug, "methods": ["GET"], "auth": "bear", "summary": "豆包扫码轮询诊断"},
             {"path": "/doubao/logout", "endpoint": self.api_doubao_logout, "methods": ["POST"], "auth": "bear", "summary": "清除豆包登录态"},
+            {"path": "/doubao/logout_ui", "endpoint": self.api_doubao_logout_ui, "methods": ["POST"], "allow_anonymous": True, "summary": "插件页退出豆包登录态"},
             {"path": "/doubao/test", "endpoint": self.api_doubao_test, "methods": ["POST"], "auth": "bear", "summary": "测试豆包免费模型"},
         ]
 
@@ -727,13 +741,42 @@ class OpenCodeFreeProxy(_PluginBase):
         return form, defaults
 
     def get_page(self) -> Optional[List[dict]]:
-        """返回插件详情页：两个独立接口、OpenCode 测试按钮、豆包二维码和模型费率。"""
+        """返回插件详情页：两个模型、两套协议、一键复制、OpenCode 测试、豆包扫码/退出。"""
+        def copy_js(text: str, target: str) -> str:
+            payload = json.dumps(text, ensure_ascii=False)
+            target_js = json.dumps(target)
+            return (
+                "(function(){var t=" + payload + ";" +
+                "var done=function(){var e=document.getElementById(" + target_js + ");if(e){e.innerText='已复制到剪贴板';e.style.display='block';}};" +
+                "var fallback=function(){try{var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);done();}catch(err){var e=document.getElementById(" + target_js + ");if(e){e.innerText='复制失败，请手动复制：'+t;e.style.display='block';}}};" +
+                "if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(done).catch(fallback);}else{fallback();}})()"
+            )
+
+        refresh_js = (
+            "(function(){var el=document.getElementById('doubao-qr-img');"
+            "var im=el&&(el.tagName==='IMG'?el:el.querySelector('img'));"
+            "if(im){im.src='/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t='+Date.now();}})()"
+        )
+        logout_js = (
+            "(function(){fetch('/api/v1/plugin/OpenCodeFreeProxy/doubao/logout_ui',{method:'POST'})"
+            ".then(function(r){return r.json();}).then(function(d){if(d&&d.success){"
+            "var s=document.getElementById('doubao-login-status');if(s){s.innerText='已退出豆包，请用抖音 App 重新扫码登录';}"
+            "var b=document.getElementById('doubao-qr-box');if(b){b.style.display='flex';}"
+            "var btn=document.getElementById('doubao-logout-btn');if(btn){btn.style.display='none';}"
+            "var el=document.getElementById('doubao-qr-img');var im=el&&(el.tagName==='IMG'?el:el.querySelector('img'));"
+            "if(im){im.src='/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t='+Date.now();}}});})()"
+        )
+
         status = self._status_dict()
         content: List[dict] = []
+
+        # 接口一：OpenCode
         if not status["enabled"]:
             content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "接口一（OpenCode）未启用。"}})
         elif status["running"]:
             content.append({"component": "VAlert", "props": {"type": "success", "variant": "tonal", "text": f"接口一（OpenCode）运行中：{status['base_url']} · API Key public · 模型 {status['model']}"}})
+            oc_openai = f"OpenAI 兼容\nBase URL: {status['base_url']}\nAPI Key: public\nModel: {status['model']}"
+            oc_anthropic = f"Anthropic 兼容\nBase URL: http://127.0.0.1:{status['port']}\nEndpoint: /v1/messages\nAPI Key: public\nModel: {status['model']}"
             test_js = (
                 "fetch('/api/v1/plugin/OpenCodeFreeProxy/opencode/test', {cache: 'no-store'})"
                 ".then(function(r){return r.json();})"
@@ -743,12 +786,16 @@ class OpenCodeFreeProxy(_PluginBase):
                 ".catch(function(e){var el=document.getElementById('opencode-test-result');if(el){el.innerText='OpenCode 测试失败：' + e;el.style.display='block';}})"
             )
             content.append({"component": "div", "props": {"class": "d-flex align-center flex-wrap ga-2 my-2"}, "content": [
+                {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-content-copy", "onClick": copy_js(oc_openai, "copy-opencode")}, "content": "复制 OpenAI 接口"},
+                {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-content-copy", "onClick": copy_js(oc_anthropic, "copy-opencode")}, "content": "复制 Anthropic 接口"},
                 {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-flask", "onClick": test_js}, "content": "测试 OpenCode（看 200/429）"},
-                {"component": "span", "props": {"class": "text-body-2 text-medium-emphasis"}, "content": "点击后在页面内显示结果：正常为 200，免费额度限流为 429"},
             ]})
             content.append({"component": "div", "props": {"id": "opencode-test-result", "class": "text-body-2 font-weight-medium mt-1", "style": "display: none;"}, "content": ""})
+            content.append({"component": "div", "props": {"id": "copy-opencode", "class": "text-body-2 font-weight-medium mt-1", "style": "display: none;"}, "content": ""})
         else:
             content.append({"component": "VAlert", "props": {"type": "warning", "variant": "tonal", "text": f"接口一（OpenCode）未运行：{status['last_error'] or '未知错误'}"}})
+
+        # 接口二：豆包
         doubao = self._doubao_status_dict()
         if doubao["logged_in"] and not self._doubao_models_cache:
             try:
@@ -761,21 +808,38 @@ class OpenCodeFreeProxy(_PluginBase):
         elif doubao["running"]:
             free_text = "免费调用" if doubao.get("model_free") else "非免费调用"
             model_text = f"{doubao.get('model') or doubao['model_key']} · 费率 {doubao.get('model_rate') or '未知'} · {free_text}"
+            status_type = "success" if doubao["logged_in"] else "warning"
+            status_text = (f"接口二（豆包）运行中：{doubao['base_url']} · 模型：{model_text}" if doubao["logged_in"]
+                           else f"接口二（豆包）运行中但未登录：{doubao['base_url']} · 模型 {model_text}")
+            content.append({"component": "VAlert", "props": {"id": "doubao-login-status", "type": status_type, "variant": "tonal", "text": status_text}})
             if doubao["logged_in"]:
-                content.append({"component": "VAlert", "props": {"type": "success", "variant": "tonal", "text": f"接口二（豆包）运行中：{doubao['base_url']} · 模型：{model_text}"}})
-                content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"已读取豆包模型列表 {doubao.get('models_count', 0)} 个，当前模型费率以豆包页面标注为准；要更换模型请到插件设置里选择。"}})
-            else:
-                content.append({"component": "VAlert", "props": {"type": "warning", "variant": "tonal", "text": f"接口二（豆包）运行中但未登录：{doubao['base_url']} · 模型 {model_text}"}})
-                content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "请用抖音 App 扫描下方二维码登录豆包；二维码过期就点「刷新二维码」，只刷新二维码不会刷新整个页面。"}})
-                content.append({"component": "div", "props": {"class": "d-flex justify-center my-4"}, "content": [
-                    {"component": "VImg", "props": {"id": "doubao-qr-img", "src": "/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t=" + str(int(time.time())), "width": 220, "height": 220, "alt": "豆包登录二维码", "class": "rounded"}},
+                content.append({"component": "div", "props": {"class": "d-flex align-center flex-wrap ga-2 my-2"}, "content": [
+                    {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"已读取豆包模型列表 {doubao.get('models_count', 0)} 个；当前模型费率以豆包页面标注为准，要更换模型请到插件设置里选择。"}},
+                    {"component": "VBtn", "props": {"id": "doubao-logout-btn", "color": "error", "variant": "tonal", "prepend-icon": "mdi-logout", "onClick": logout_js}, "content": "退出豆包登录"},
                 ]})
-                content.append({"component": "div", "props": {"class": "d-flex justify-center mb-4"}, "content": [
-                    {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-refresh", "onClick": "document.getElementById('doubao-qr-img').src = '/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t=' + Date.now()"}, "content": "刷新二维码"},
-                ]})
+            db_openai = f"OpenAI 兼容\nBase URL: {doubao['base_url']}\nAPI Key: public\nModel: {doubao['model_key']}\n费率: {doubao.get('model_rate')} / {free_text}"
+            db_anthropic = f"Anthropic 兼容\nBase URL: http://127.0.0.1:{doubao['port']}\nEndpoint: /v1/messages\nAPI Key: public\nModel: {doubao['model_key']}\n费率: {doubao.get('model_rate')} / {free_text}"
+            content.append({"component": "div", "props": {"class": "d-flex align-center flex-wrap ga-2 my-2"}, "content": [
+                {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-content-copy", "onClick": copy_js(db_openai, "copy-doubao")}, "content": "复制 OpenAI 接口"},
+                {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-content-copy", "onClick": copy_js(db_anthropic, "copy-doubao")}, "content": "复制 Anthropic 接口"},
+            ]})
+            content.append({"component": "div", "props": {"id": "copy-doubao", "class": "text-body-2 font-weight-medium mt-1", "style": "display: none;"}, "content": ""})
+            qr_display = "none" if doubao["logged_in"] else "flex"
+            qr_src = ("data:image/gif;base64,R0lGODlhAQABAAAAACw=" if doubao["logged_in"]
+                      else "/api/v1/plugin/OpenCodeFreeProxy/doubao/qr/image?t=" + str(int(time.time())))
+            content.append({"component": "div", "props": {"id": "doubao-qr-box", "style": f"display:{qr_display};flex-direction:column;align-items:center;"}, "content": [
+                {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "请用抖音 App 扫描下方二维码登录豆包；二维码过期就点「刷新二维码」，只刷新二维码图片，不会刷新整个页面。"}},
+                {"component": "div", "props": {"class": "d-flex justify-center my-4"}, "content": [
+                    {"component": "VImg", "props": {"id": "doubao-qr-img", "src": qr_src, "width": 220, "height": 220, "alt": "豆包登录二维码", "class": "rounded"}},
+                ]},
+                {"component": "div", "props": {"class": "d-flex justify-center mb-4"}, "content": [
+                    {"component": "VBtn", "props": {"color": "primary", "variant": "tonal", "prepend-icon": "mdi-refresh", "onClick": refresh_js}, "content": "刷新二维码"},
+                ]},
+            ]})
         else:
             content.append({"component": "VAlert", "props": {"type": "warning", "variant": "tonal", "text": f"接口二（豆包）未运行：{doubao['last_error'] or '未知错误'}"}})
-        content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "两个接口互相独立：接口一端口 8787 调用 OpenCode 免费模型；接口二端口 8788 调用豆包选中的模型，各自 Base URL 均为 http://127.0.0.1:端口/v1。"}})
+
+        content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "两套协议：OpenAI 兼容与 Anthropic 兼容；两个模型接口互相独立，API Key 固定为 public。接口一端口 8787 调用 OpenCode；接口二端口 8788 调用豆包选中的模型。"}})
         return content
 
     def get_command(self) -> List[Dict[str, Any]]:
