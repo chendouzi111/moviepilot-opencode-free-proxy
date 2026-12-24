@@ -33,7 +33,8 @@ MoviePilot v3 插件：在插件容器本机启动 OpenCode 免费模型本地�
 
 ## 插件页
 
-- 「复制 OpenCode · OpenAI 接口」「复制 OpenCode · Anthropic 接口」一键复制 Base URL、API Key、模型。
+- 「复制接口地址」一键只复制 `http://127.0.0.1:8787`，不带 `/v1`；OpenAI 与 Anthropic 两种协议通用（OpenAI 客户端请把 Base URL 设为 `http://127.0.0.1:8787` 或 `http://127.0.0.1:8787/v1`，两种都支持；Anthropic 填 `http://127.0.0.1:8787`）。
+- API Key 填 `public`，模型填 `deepseek-v4.1-flash-free`；这两项需要单独填写，不会随地址一起复制。
 - 「测试 OpenCode 接口」在当前插件页内直接显示 HTTP 状态、耗时和回复：200 表示正常，429 表示免费额度被限流。
 
 服务只监听 `127.0.0.1`，不要映射到公网。免费额度/限流以 OpenCode 实际返回为准。

@@ -33,7 +33,7 @@ class OpenCodeFreeProxy(_PluginBase):
     plugin_name = "免费模型中转"
     plugin_desc = "本机 OpenAI / Anthropic 兼容中转：OpenCode 免费模型 deepseek-v4.1-flash-free（8787）；采用 Magpie opencode-zen-free-auth 的 OpenCode 请求头/环境块/工具改写方案。"
     plugin_icon = "opencodefreeproxy.png"
-    plugin_version = "2.0.0"
+    plugin_version = "2.0.1"
     plugin_label = "工具,AI,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -475,43 +475,39 @@ class OpenCodeFreeProxy(_PluginBase):
         return form, defaults
 
     def get_page(self) -> Optional[List[dict]]:
-        """返回插件详情页：复制两套协议配置、页内测试 OpenCode 接口。"""
+        """返回插件详情页：复制通用接口地址、页内测试 OpenCode 接口。"""
         def esc(value: Any) -> str:
             return html.escape(str(value), quote=True)
 
-        def copy_block(interface_label: str, openai_text: str, anthropic_text: str, target: str) -> str:
-            buttons: List[str] = []
-            for proto, text in (("OpenAI", openai_text), ("Anthropic", anthropic_text)):
-                label = f"{interface_label} · {proto} 接口"
-                js = (
-                    "(function(){var t=" + json.dumps(text, ensure_ascii=False) + ";"
-                    "var target=" + json.dumps(target, ensure_ascii=False) + ";"
-                    "var label=" + json.dumps(label, ensure_ascii=False) + ";"
-                    "var show=function(s,color){var el=document.getElementById(target);if(el){el.innerText=s;el.style.display='block';el.style.color=color||'#2e7d32';}};"
-                    "var manual=function(){show('自动复制失败，已为你选中文本，请按 Ctrl+C 复制','#c62828');"
-                    "var id=target+'-manual';var ta=document.getElementById(id);"
-                    "if(!ta){ta=document.createElement('textarea');ta.id=id;ta.setAttribute('readonly','');"
-                    "ta.style.cssText='display:block;width:100%;height:90px;margin-top:6px;font-size:12px;padding:6px;border:1px solid #ccc;border-radius:4px;';"
-                    "var host=document.getElementById(target);if(host&&host.parentNode)host.parentNode.appendChild(ta);}"
-                    "ta.value=t;ta.style.display='block';ta.focus();ta.select();if(ta.setSelectionRange)ta.setSelectionRange(0,t.length);};"
-                    "var legacy=function(){var host=document.getElementById(target);var parent=(host&&host.parentNode)||document.body;"
-                    "var ta=document.createElement('textarea');ta.value=t;ta.setAttribute('readonly','');"
-                    "ta.style.cssText='position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0;';parent.appendChild(ta);"
-                    "var ok=false;try{ta.focus();ta.select();if(ta.setSelectionRange)ta.setSelectionRange(0,t.length);ok=document.execCommand('copy');}catch(e){ok=false;}"
-                    "try{parent.removeChild(ta);}catch(e){}return ok;};"
-                    "if(legacy()){show('已复制：'+label,'#2e7d32');return false;}"
-                    "if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){show('已复制：'+label,'#2e7d32');}).catch(manual);}else{manual();}"
-                    "})();return false;"
-                )
-                buttons.append(
-                    f'<button type="button" onclick="{esc(js)}" style="padding:8px 12px;border-radius:6px;border:1px solid #1976d2;background:#e3f2fd;color:#1565c0;cursor:pointer;font-size:13px;margin:2px;">复制 {esc(label)}</button>'
-                )
+        def copy_block(address: str, target: str) -> str:
+            label = "复制接口地址"
+            js = (
+                "(function(){var t=" + json.dumps(address, ensure_ascii=False) + ";"
+                "var target=" + json.dumps(target, ensure_ascii=False) + ";"
+                "var label=" + json.dumps(label, ensure_ascii=False) + ";"
+                "var show=function(s,color){var el=document.getElementById(target);if(el){el.innerText=s;el.style.display='block';el.style.color=color||'#2e7d32';}};"
+                "var manual=function(){show('自动复制失败，已为你选中文本，请按 Ctrl+C 复制','#c62828');"
+                "var id=target+'-manual';var ta=document.getElementById(id);"
+                "if(!ta){ta=document.createElement('textarea');ta.id=id;ta.setAttribute('readonly','');"
+                "ta.style.cssText='display:block;width:100%;height:44px;margin-top:6px;font-size:12px;padding:6px;border:1px solid #ccc;border-radius:4px;';"
+                "var host=document.getElementById(target);if(host&&host.parentNode)host.parentNode.appendChild(ta);}"
+                "ta.value=t;ta.style.display='block';ta.focus();ta.select();if(ta.setSelectionRange)ta.setSelectionRange(0,t.length);};"
+                "var legacy=function(){var host=document.getElementById(target);var parent=(host&&host.parentNode)||document.body;"
+                "var ta=document.createElement('textarea');ta.value=t;ta.setAttribute('readonly','');"
+                "ta.style.cssText='position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0;';parent.appendChild(ta);"
+                "var ok=false;try{ta.focus();ta.select();if(ta.setSelectionRange)ta.setSelectionRange(0,t.length);ok=document.execCommand('copy');}catch(e){ok=false;}"
+                "try{parent.removeChild(ta);}catch(e){}return ok;};"
+                "if(legacy()){show('已复制：'+t,'#2e7d32');return false;}"
+                "if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){show('已复制：'+t,'#2e7d32');}).catch(manual);}else{manual();}"
+                "})();return false;"
+            )
             return (
                 '<div style="margin:8px 0 4px 0;">'
-                '<div style="font-size:13px;font-weight:600;margin-bottom:4px;color:#333;">一键复制接口配置（OpenAI 兼容 / Anthropic 兼容）</div>'
-                + "".join(buttons)
-                + f'<div id="{target}" style="display:none;margin-top:4px;color:#2e7d32;font-size:12px;"></div>'
-                + '</div>'
+                '<div style="font-size:13px;font-weight:600;margin-bottom:4px;color:#333;">接口地址（OpenAI / Anthropic 通用）</div>'
+                f'<button type="button" onclick="{esc(js)}" style="padding:8px 12px;border-radius:6px;border:1px solid #1976d2;background:#e3f2fd;color:#1565c0;cursor:pointer;font-size:13px;margin:2px;">{esc(label)}</button>'
+                f'<div id="{target}" style="display:none;margin-top:4px;color:#2e7d32;font-size:12px;"></div>'
+                '<div style="margin-top:4px;font-size:12px;color:#666;">只复制地址本身：' + esc(address) + '（不带 /v1；API Key 填 public，模型填 ' + esc("deepseek-v4.1-flash-free") + '）</div>'
+                '</div>'
             )
 
         status = self._status_dict()
@@ -524,10 +520,8 @@ class OpenCodeFreeProxy(_PluginBase):
                 content.append({"component": "VAlert", "props": {"type": "warning", "variant": "tonal", "text": f"Bun 上游助手未运行：{status.get('bun_error') or '未找到 Bun 运行时'}；直连 OpenCode 可能返回 429。请把 Bun 放到 /config/opencode-bun/bun 后重载插件。"}})
             else:
                 content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "Bun 上游助手运行中：OpenCode Zen 免费通道按 Bun 请求指纹放行。"}})
-            content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"OpenAI 兼容：{status['base_url']}（/v1/chat/completions）｜Anthropic 兼容：http://127.0.0.1:{status['port']}（/v1/messages）｜API Key：public"}})
-            oc_openai = f"OpenCode · OpenAI 兼容\nBase URL: {status['base_url']}\nAPI Key: public\nModel: {status['model']}"
-            oc_anthropic = f"OpenCode · Anthropic 兼容\nBase URL: http://127.0.0.1:{status['port']}\nEndpoint: /v1/messages\nAPI Key: public\nModel: {status['model']}"
-            content.append({"component": "div", "html": copy_block("OpenCode", oc_openai, oc_anthropic, "copy-opencode")})
+            content.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"接口地址 http://127.0.0.1:{status['port']} 两种协议通用：OpenAI 兼容 /v1/chat/completions（/chat/completions 也可），Anthropic 兼容 /v1/messages｜API Key：public｜模型：{status['model']}"}})
+            content.append({"component": "div", "html": copy_block(f"http://127.0.0.1:{status['port']}", "copy-opencode")})
             r = self._opencode_test_result or {}
             if r:
                 code = r.get("http_status") or r.get("status")

@@ -3,12 +3,13 @@
     "name": "免费模型中转",
     "description": "本机 OpenCode 免费模型中转：同时支持 OpenAI 兼容和 Anthropic 兼容，API Key 固定 public，支持一键复制与页内测试；实现参考 Magpie opencode-zen-free-auth。",
     "labels": "工具,AI,中转",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "icon": "opencodefreeproxy.png",
     "author": "chendouzi",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v2.0.1": "复制按钮改成一个，只复制通用接口地址 http://127.0.0.1:8787（不带 /v1，OpenAI 与 Anthropic 协议通用）",
       "v2.0.0": "按 Magpie opencode-zen-free-auth 重构 OpenCode 免费中转：补齐 OpenCode 客户端请求头、<env> 环境块、核心工具与 fn_<sha256> 工具名改写；上游请求改由本机 Bun 上游助手发出以匹配 Zen 免费通道指纹；支持 OpenAI 与 Anthropic 双协议工具调用；删除已停用的另一模型分支及其全部代码与页面",
       "v1.0.0": "初始版本：内嵌 OpenCode 免费模型本地中转，提供状态查询与测试接口"
     },
